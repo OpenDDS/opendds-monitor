@@ -257,6 +257,11 @@ private:
             return m_isOptional;
         }
 
+        bool getPresent() const
+        {
+            return m_present;
+        }
+
         bool getEdited() const
         {
             return m_edited;
@@ -268,6 +273,11 @@ private:
          * @return Returns true if the operation was successful; false otherwise.
          */
         bool setValue(const QVariant& newValue);
+
+        void setPresent(bool present)
+        {
+            m_present = present;
+        }
 
         void setEdited(bool edited)
         {
@@ -303,6 +313,9 @@ private:
 
         /// The topic member edited flag.
         bool m_edited;
+
+        /// False if this is an optional member with no value in the sample.
+        bool m_present;
     };
 
     /**

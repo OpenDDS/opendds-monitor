@@ -1,0 +1,21 @@
+module test {
+
+enum OptionalEnum { first, second };
+
+struct OptionalNested {
+  long x;
+  long y;
+};
+
+@topic
+struct OptionalMessage {
+  string origin;
+  unsigned long long count;
+  @optional double latitude;
+  @optional string name;
+  @optional OptionalEnum e;
+  @optional OptionalNested nested;
+  long last;
+};
+
+};
