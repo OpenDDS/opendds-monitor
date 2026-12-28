@@ -3,7 +3,7 @@
 # Run this as a CMake script:
 # cmake [-D name=value]... -P BuildQwt.cmake
 
-set(GIT_URL "https://git.code.sf.net/p/qwt/git")
+set(GIT_URL "https://github.com/uwerat/qwt.git")
 set(GIT_BRANCH "qwt-6.2")
 
 if(NOT DEFINED BUILD_TYPE)
