@@ -66,10 +66,46 @@ void TopicTableModel::setRowDelegate(int row, QAbstractItemDelegate* delegate)
 
 void TopicTableModel::clear()
 {
+    changeRows([this] {
+        m_sample = nullptr;
+        m_dynamicSample = DDS::DynamicData_var();
+    });
+}
+
+void TopicTableModel::changeRows(const std::function<void()>& change)
+{
     emit layoutAboutToBeChanged();
+
+    const QModelIndexList oldIndexes = persistentIndexList();
+    QStringList names;
+    for (const QModelIndex& oldIndex : oldIndexes)
+    {
+        const size_t row = static_cast<size_t>(oldIndex.row());
+        names << (row < m_data.size() ? m_data.at(row)->getName() : QString());
+    }
+
     cleanupDataRow();
-    m_sample = nullptr;
-    m_dynamicSample = DDS::DynamicData_var();
+    change();
+
+    // Keep the same members selected, as they can be in different rows now
+    QHash<QString, int> rows;
+    for (size_t row = 0; row < m_data.size(); ++row)
+    {
+        rows.insert(m_data.at(row)->getName(), static_cast<int>(row));
+    }
+    for (int i = 0; i < oldIndexes.size(); ++i)
+    {
+        const int row = rows.value(names.at(i), -1);
+        QWidget* const editor = row < 0 && m_tableView ? m_tableView->indexWidget(oldIndexes.at(i)) : nullptr;
+        if (editor)
+        {
+            // The view can't edit anything else if the index is removed first
+            QMetaObject::invokeMethod(m_tableView, "closeEditor", Q_ARG(QWidget*, editor),
+                                      Q_ARG(QAbstractItemDelegate::EndEditHint, QAbstractItemDelegate::NoHint));
+        }
+        changePersistentIndex(oldIndexes.at(i), row < 0 ? QModelIndex() : index(row, oldIndexes.at(i).column()));
+    }
+
     emit layoutChanged();
 }
 
@@ -97,13 +133,10 @@ void TopicTableModel::setSample(std::shared_ptr<OpenDynamicData> sample)
         return;
     }
 
-    emit layoutAboutToBeChanged();
-
-    cleanupDataRow();
-    m_sample = sample;
-    parseData(m_sample);
-
-    emit layoutChanged();
+    changeRows([this, &sample] {
+        m_sample = sample;
+        parseData(m_sample);
+    });
 }
 
 //------------------------------------------------------------------------------
@@ -115,15 +148,11 @@ void TopicTableModel::setSample(DDS::DynamicData_var sample)
         return;
     }
 
-    emit layoutAboutToBeChanged();
-
-    cleanupDataRow();
-
-    // Store sample for reverting any changes to it.
-    m_dynamicSample = sample;
-    parseData(m_dynamicSample, "");
-
-    emit layoutChanged();
+    changeRows([this, &sample] {
+        // Store sample for reverting any changes to it.
+        m_dynamicSample = sample;
+        parseData(m_dynamicSample, "");
+    });
 }
 
 //------------------------------------------------------------------------------
@@ -760,7 +789,7 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
                           << id << std::endl;
                     break;
                 }
-                enum_dt = DDS::DynamicType::_duplicate(enum_md->type());
+                enum_dt = OpenDDS::XTypes::get_base_type(enum_md->type());
             } else if (tk == OpenDDS::XTypes::TK_SEQUENCE || tk == OpenDDS::XTypes::TK_ARRAY) {
                 DDS::TypeDescriptor_var td;
                 if (type->get_descriptor(td) != DDS::RETCODE_OK) {
@@ -1181,7 +1210,12 @@ bool TopicTableModel::DataRow::setValue(const QVariant& newValue)
 
         if (topicInfo->typeMode() == TypeDiscoveryMode::TypeCode)
         {
-            CORBA::TypeCode_var enumTypeCode = m_parent->m_sample->getTypeCode();
+            const std::shared_ptr<OpenDynamicData> member = m_parent->m_sample->getMember(m_name.toStdString());
+            if (!member)
+            {
+                break;
+            }
+            CORBA::TypeCode_var enumTypeCode = member->getTypeCode();
             const CORBA::ULong memberCount = enumTypeCode->member_count();
             for (CORBA::ULong i = 0; i < memberCount; ++i)
             {
@@ -1236,14 +1270,32 @@ bool TopicTableModel::DataRow::setValue(const QVariant& newValue)
         pass = true;
         break;
     case CORBA::tk_char:
-        pass = newValue.canConvert<QChar>();
+    {
+        QChar charVal;
+        const QString strVal = newValue.toString();
+        if (newValue.userType() != QMetaType::QString)
+        {
+            pass = newValue.canConvert<QChar>();
+            charVal = newValue.toChar();
+        }
+        else if (m_parent->m_dispAscii)
+        {
+            pass = !strVal.isEmpty();
+            charVal = pass ? strVal.at(0) : QChar();
+        }
+        else
+        {
+            // The user is editing the number that's displayed
+            charVal = QChar(static_cast<uchar>(strVal.toUShort(&pass, m_parent->m_dispHex ? 16 : 10)));
+        }
+
         if (pass)
         {
-            const QChar charVal = newValue.toChar();
             origValue = charVal;
             dispValue = m_parent->type_to_qvariant(charVal.toLatin1());
         }
         break;
+    }
     case CORBA::tk_wchar:
     {
         const QString strVal = newValue.toString();

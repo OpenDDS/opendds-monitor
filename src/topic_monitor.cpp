@@ -226,6 +226,7 @@ void TopicMonitor::close()
     // object as a memory leak
     m_paused = true; // Bad hack
 
+    m_recorder_listener->detach();
     if (m_recorder)
     {
         // The set_deleted is not visible in >=3.12
@@ -242,11 +243,26 @@ void TopicMonitor::close()
         m_recorder = nullptr;
     }
 
+    DataReaderListenerImpl* const listener = dynamic_cast<DataReaderListenerImpl*>(m_dr_listener.in());
+    if (listener)
+    {
+        listener->detach();
+    }
+
     DDS::DomainParticipant* domain = CommonData::m_ddsManager ? CommonData::m_ddsManager->getDomainParticipant() : nullptr;
     if (domain)
     {
+        if (m_dr)
+        {
+            // The topic can't be deleted while the reader is using it
+            DDS::Subscriber_var subscriber = m_dr->get_subscriber();
+            m_dr->set_listener(nullptr, OpenDDS::DCPS::NO_STATUS_MASK);
+            subscriber->delete_datareader(m_dr);
+            domain->delete_subscriber(subscriber);
+        }
         domain->delete_topic(m_topic);
     }
+    m_dr = DDS::DataReader::_nil();
     m_topic = nullptr;
 }
 

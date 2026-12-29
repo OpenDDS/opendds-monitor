@@ -12,6 +12,7 @@
 #include <QHeaderView>
 #include <QTableView>
 
+#include <functional>
 #include <memory>
 
 class OpenDynamicData;
@@ -353,6 +354,12 @@ private:
     bool populateSample(std::shared_ptr<OpenDynamicData> sample, DataRow* dataInfo);
 
     void cleanupDataRow();
+
+    /**
+     * @brief Replace the rows, keeping the same members selected.
+     * @param[in] change Called to add the new rows after the current ones are removed.
+     */
+    void changeRows(const std::function<void()>& change);
 
     /// Replace the editor for a row. Takes ownership of the delegate, which is discarded if there's no view.
     void setRowDelegate(int row, QAbstractItemDelegate* delegate);

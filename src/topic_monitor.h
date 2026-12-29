@@ -11,6 +11,7 @@
 #include <dds/DCPS/Serializer.h>
 
 #include <QMutex>
+#include <QMutexLocker>
 #include <QString>
 
 #include <memory>
@@ -70,18 +71,30 @@ public:
     class RecorderListener : public OpenDDS::DCPS::RecorderListener
     {
     public:
-        RecorderListener(TopicMonitor& monitor) : m_monitor(monitor) {}
+        RecorderListener(TopicMonitor& monitor) : m_monitor(&monitor) {}
+
+        /// Stop using the monitor, after waiting for any callback that is using it
+        void detach()
+        {
+            QMutexLocker locker(&m_mutex);
+            m_monitor = nullptr;
+        }
 
         void on_sample_data_received(OpenDDS::DCPS::Recorder* recorder,
                                      const OpenDDS::DCPS::RawDataSample& rawSample) override
         {
-            m_monitor.on_sample_data_received(recorder, rawSample);
+            QMutexLocker locker(&m_mutex);
+            if (m_monitor)
+            {
+                m_monitor->on_sample_data_received(recorder, rawSample);
+            }
         }
 
         void on_recorder_matched(OpenDDS::DCPS::Recorder* /*recorder*/,
                                  const DDS::SubscriptionMatchedStatus& /*status*/) override {}
     private:
-        TopicMonitor& m_monitor;
+        QMutex m_mutex;
+        TopicMonitor* m_monitor;
     };
 
     void on_data_available(DDS::DataReader_ptr);
@@ -89,7 +102,15 @@ public:
     class DataReaderListenerImpl : public virtual OpenDDS::DCPS::LocalObject<DDS::DataReaderListener>
     {
     public:
-      DataReaderListenerImpl(TopicMonitor& monitor) : m_monitor(monitor) {}
+      DataReaderListenerImpl(TopicMonitor& monitor) : m_monitor(&monitor) {}
+
+      /// Stop using the monitor, after waiting for any callback that is using it
+      void detach()
+      {
+        QMutexLocker locker(&m_mutex);
+        m_monitor = nullptr;
+      }
+
       virtual void on_requested_deadline_missed(DDS::DataReader_ptr,
                                                 const DDS::RequestedDeadlineMissedStatus&) {}
 
@@ -107,13 +128,18 @@ public:
 
       virtual void on_data_available(DDS::DataReader_ptr reader)
       {
-        m_monitor.on_data_available(reader);
+        QMutexLocker locker(&m_mutex);
+        if (m_monitor)
+        {
+          m_monitor->on_data_available(reader);
+        }
       }
 
       virtual void on_sample_lost(DDS::DataReader_ptr,
                                   const DDS::SampleLostStatus&) {}
     private:
-      TopicMonitor& m_monitor;
+      QMutex m_mutex;
+      TopicMonitor* m_monitor;
     };
 
     /**

@@ -51,6 +51,7 @@ TablePage::TablePage(const QString& topicName, QWidget *parent) :
 //------------------------------------------------------------------------------
 TablePage::~TablePage()
 {
+    m_topicMonitor.reset(); // Stop receiving samples first
     CommonData::flushSamples(m_topicName);
 }
 
@@ -294,6 +295,11 @@ void TablePage::on_iniButton_clicked()
             m_tableModel->index(i, TopicTableModel::NAME_COLUMN);
         QModelIndex valueIndex =
             m_tableModel->index(i, TopicTableModel::VALUE_COLUMN);
+
+        if (!m_tableModel->data(valueIndex, TopicTableModel::RAW_VALUE_ROLE).isValid())
+        {
+            continue; // Such as an optional member that isn't present
+        }
 
         out << m_tableModel->data(nameIndex).toString()
             << "="

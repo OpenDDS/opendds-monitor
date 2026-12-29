@@ -27,18 +27,17 @@ DDS::ReturnCode_t find_dynamic_member_by_name(DDS::DynamicData_ptr data,
         return DDS::RETCODE_BAD_PARAMETER;
     }
 
-    const CORBA::ULong count = data->get_item_count();
+    // For structs use the members of the type, as the data doesn't count absent optional members
+    const bool is_struct = type->get_kind() == OpenDDS::XTypes::TK_STRUCTURE;
+    const CORBA::ULong count = is_struct ? type->get_member_count() : data->get_item_count();
     for (CORBA::ULong i = 0; i < count; ++i) {
-        const DDS::MemberId candidate_id = data->get_member_id_at_index(i);
-        if (candidate_id == OpenDDS::XTypes::MEMBER_ID_INVALID) {
-            continue;
-        }
-
         DDS::DynamicTypeMember_var dtm;
-        DDS::ReturnCode_t rc = type->get_member(dtm, candidate_id);
+        DDS::ReturnCode_t rc = is_struct ? type->get_member_by_index(dtm, i) :
+            type->get_member(dtm, data->get_member_id_at_index(i));
         if (rc != DDS::RETCODE_OK) {
             continue;
         }
+        const DDS::MemberId candidate_id = dtm->get_id();
 
         DDS::MemberDescriptor_var candidate_md;
         rc = dtm->get_descriptor(candidate_md);
@@ -342,7 +341,8 @@ QVariant CommonData::readDynamicMember(const QString& topicName,
         return error;
     }
 
-    const DDS::TypeKind member_tk = md->type()->get_kind();
+    DDS::DynamicType_var member_type = OpenDDS::XTypes::get_base_type(md->type());
+    const DDS::TypeKind member_tk = member_type->get_kind();
     rc = DDS::RETCODE_OK;
 
     switch (member_tk) {
@@ -487,7 +487,7 @@ QVariant CommonData::readDynamicMember(const QString& topicName,
           rc = parent_data->get_int32_value(tmp, id);
           if (rc == DDS::RETCODE_OK) {
               DDS::String8_var name;
-              rc = OpenDDS::XTypes::get_enumerator_name(name, tmp, md->type());
+              rc = OpenDDS::XTypes::get_enumerator_name(name, tmp, member_type);
               if (rc == DDS::RETCODE_OK) {
                   return name.in();
               }
