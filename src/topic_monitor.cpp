@@ -8,12 +8,56 @@
 
 #include <dds/DCPS/EncapsulationHeader.h>
 #include <dds/DCPS/Message_Block_Ptr.h>
+#include <dds/DCPS/XTypes/DynamicSample.h>
 #include <dds/DCPS/XTypes/DynamicTypeSupport.h>
 
 #include <QDateTime>
+#include <QMutexLocker>
 
 #include <iostream>
 #include <stdexcept>
+
+
+namespace {
+
+//------------------------------------------------------------------------------
+/// Check that a filter field is a member that OpenDDS can look up and compare
+bool isFilterField(DDS::DynamicType_ptr topicType, const QString& field)
+{
+    DDS::DynamicType_var type = OpenDDS::XTypes::get_base_type(topicType);
+    const QStringList names = field.split('.');
+    for (const QString& name : names)
+    {
+        DDS::DynamicTypeMember_var member;
+        DDS::MemberDescriptor_var descriptor;
+        if (!type ||
+            (type->get_kind() != OpenDDS::XTypes::TK_STRUCTURE && type->get_kind() != OpenDDS::XTypes::TK_UNION) ||
+            type->get_member_by_name(member, name.toUtf8().constData()) != DDS::RETCODE_OK ||
+            member->get_descriptor(descriptor) != DDS::RETCODE_OK)
+        {
+            return false;
+        }
+        type = OpenDDS::XTypes::get_base_type(descriptor->type());
+    }
+
+    switch (type ? type->get_kind() : OpenDDS::XTypes::TK_NONE)
+    {
+    case OpenDDS::XTypes::TK_NONE:
+    case OpenDDS::XTypes::TK_STRUCTURE:
+    case OpenDDS::XTypes::TK_UNION:
+    case OpenDDS::XTypes::TK_BITMASK:
+    case OpenDDS::XTypes::TK_BITSET:
+    case OpenDDS::XTypes::TK_SEQUENCE:
+    case OpenDDS::XTypes::TK_ARRAY:
+    case OpenDDS::XTypes::TK_MAP:
+    case OpenDDS::XTypes::TK_STRING16: // OpenDDS compares these as booleans
+        return false;
+    default:
+        return true;
+    }
+}
+
+}
 
 
 //------------------------------------------------------------------------------
@@ -121,8 +165,47 @@ TopicMonitor::~TopicMonitor()
 
 
 //------------------------------------------------------------------------------
+void TopicMonitor::checkFilter(const QString& filter, DDS::DynamicType_ptr type)
+{
+    // This will only check the SQL syntax, so check what it uses separately
+    const OpenDDS::DCPS::FilterEvaluator evaluator(filter.toUtf8().constData(), false);
+    if (evaluator.number_parameters() > 0)
+    {
+        throw std::runtime_error("Parameters, such as %0, aren't supported");
+    }
+
+#if OPENDDS_MAJOR_VERSION == 3 && OPENDDS_MINOR_VERSION >= 24
+    if (type)
+    {
+        // OpenDDS treats members it can't find in a dynamic type as 0.
+        // This asks about every field in the filter, as long as they're all "keys".
+        struct FieldChecker : FilterTypeSupport
+        {
+            FieldChecker(const DynamicMetaStruct& meta, DDS::DynamicType_ptr type)
+                : FilterTypeSupport(meta, OpenDDS::DCPS::FINAL), type_(type) {}
+
+            bool is_dcps_key(const char* field) const
+            {
+                if (!isFilterField(type_, field))
+                {
+                    throw std::runtime_error(std::string("OpenDDS can't find a member named \"") + field + "\" that can be used in a filter");
+                }
+                return true;
+            }
+
+            DDS::DynamicType_ptr type_;
+        };
+        const DynamicMetaStruct meta(nullptr);
+        evaluator.has_non_key_fields(FieldChecker(meta, type));
+    }
+#endif
+}
+
+
+//------------------------------------------------------------------------------
 void TopicMonitor::setFilter(const QString& filter)
 {
+    QMutexLocker locker(&m_filterMutex);
     m_filter = filter;
 }
 
@@ -130,6 +213,7 @@ void TopicMonitor::setFilter(const QString& filter)
 //------------------------------------------------------------------------------
 QString TopicMonitor::getFilter() const
 {
+    QMutexLocker locker(&m_filterMutex);
     return m_filter;
 }
 
@@ -221,7 +305,8 @@ void TopicMonitor::on_sample_data_received(OpenDDS::DCPS::Recorder*,
     //sample->dump();
 
     // If a filter was specified, make sure the sample passes
-    if (!m_filter.isEmpty())
+    const QString filter = getFilter();
+    if (!filter.isEmpty())
     {
         bool pass = true;
         try
@@ -234,7 +319,7 @@ void TopicMonitor::on_sample_data_received(OpenDDS::DCPS::Recorder*,
                 mbCopy->rd_ptr(mbCopy->rd_ptr() - OpenDDS::DCPS::EncapsulationHeader::serialized_size);
             }
 
-            OpenDDS::DCPS::FilterEvaluator filterTest(m_filter.toUtf8().data(), false);
+            OpenDDS::DCPS::FilterEvaluator filterTest(filter.toUtf8().data(), false);
             DynamicMetaStruct metaInfo(sample);
             const DDS::StringSeq noParams;
             OpenDDS::DCPS::Encoding encoding(rawSample.encoding_kind_, static_cast<OpenDDS::DCPS::Endianness>(rawSample.header_.byte_order_));
@@ -244,6 +329,11 @@ void TopicMonitor::on_sample_data_received(OpenDDS::DCPS::Recorder*,
         catch (const std::exception& e)
         {
             std::cerr << "Exception: " << e.what() << std::endl;
+            pass = false;
+        }
+        catch (const CORBA::Exception& e)
+        {
+            std::cerr << "Exception: " << e._info() << std::endl;
             pass = false;
         }
 
@@ -279,9 +369,34 @@ void TopicMonitor::on_data_available(DDS::DataReader_ptr dr)
         return;
     }
 
+    const QString filter = getFilter();
+    OpenDDS::DCPS::RcHandle<OpenDDS::DCPS::FilterEvaluator> evaluator;
+    if (!filter.isEmpty()) {
+        try {
+            evaluator = OpenDDS::DCPS::make_rch<OpenDDS::DCPS::FilterEvaluator>(filter.toUtf8().constData(), false);
+        } catch (const std::exception& e) {
+            std::cerr << "Invalid filter for topic " << m_topicName.toStdString() << ": " << e.what() << std::endl;
+            return;
+        }
+    }
+
     for (unsigned int i = 0; i < messages.length(); ++i) {
         if (infos[i].valid_data) {
-            // TODO: Apply content filtering when it's supported.
+            if (evaluator) {
+                try {
+                    const OpenDDS::XTypes::DynamicSample sample(messages[i].in());
+                    if (!evaluator->eval(sample, DDS::StringSeq())) {
+                        continue;
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "Failed to filter topic " << m_topicName.toStdString() << ": " << e.what() << std::endl;
+                    continue;
+                } catch (const CORBA::Exception& e) {
+                    std::cerr << "Failed to filter topic " << m_topicName.toStdString() << ": " << e._info() << std::endl;
+                    continue;
+                }
+            }
+
             QDateTime dataTime = QDateTime::fromMSecsSinceEpoch(
                 (static_cast<unsigned long long>(infos[i].source_timestamp.sec) * 1000) +
                 (static_cast<unsigned long long>(infos[i].source_timestamp.nanosec) * 1e-6));

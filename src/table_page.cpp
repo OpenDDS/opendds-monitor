@@ -88,7 +88,12 @@ void TablePage::on_filterButton_clicked()
     const std::string topicName = m_topicName.toStdString();
     QItemSelectionModel* selectionModel = topicTableView->selectionModel();
     QModelIndexList indexList = selectionModel->selectedIndexes();
-    QString initialText = "";
+    QString initialText = m_topicMonitor->getFilter();
+    if (!initialText.isEmpty())
+    {
+        // Edit the existing filter instead of creating one from the selection
+        indexList.clear();
+    }
 
     // Create a default filter based on the table selection
     for (int i = 0; i < indexList.size(); ++i)
@@ -121,7 +126,11 @@ void TablePage::on_filterButton_clicked()
         {
             continue;
         }
-        QString valueString = valueIndex.data(Qt::DisplayRole).toString();
+        const QVariant value = valueIndex.data(TopicTableModel::RAW_VALUE_ROLE);
+        if (!value.isValid() || (typeString == "wchar" && value.toString().isEmpty()))
+        {
+            continue; // Such as an optional member that isn't present
+        }
 
         // Append this topic member to the initial string
         if (!initialText.isEmpty())
@@ -132,13 +141,23 @@ void TablePage::on_filterButton_clicked()
         initialText += nameString;
 
         // Add quotes around the value depending on type
-        if (typeString == "enum" || typeString == "string")
+        if (typeString == "enum" || typeString == "string" || typeString == "char")
         {
-            initialText += " = '" + valueString + "'";
+            initialText += " = '" + value.toString() + "'";
+        }
+        else if (typeString == "wchar")
+        {
+            // Filters compare wide characters as numbers
+            initialText += " = " + QString::number(value.toString().at(0).unicode());
+        }
+        else if (typeString == "boolean")
+        {
+            // Filters don't have boolean literals
+            initialText += value.toBool() ? " = 1" : " = 0";
         }
         else
         {
-            initialText += " = " + valueString;
+            initialText += " = " + value.toString();
         }
 
     }
@@ -150,13 +169,12 @@ void TablePage::on_filterButton_clicked()
     usageString += "Example usage: color = 'BLUE' AND id = 1\n";
 
     // Prompt the user for the topic filter string
-    QString filter = QInputDialog::getText(
+    const QString filter = QInputDialog::getMultiLineText(
         this,
         "Topic Filter",
         usageString,
-        QLineEdit::Normal,
         initialText,
-        &ok);
+        &ok).trimmed();
 
     // Only abort if the user didn't click 'ok'.
     // An empty string will remove the filter.
@@ -174,11 +192,10 @@ void TablePage::on_filterButton_clicked()
 
     if (!filter.isEmpty())
     {
-        // Let OpenDDS validate the filter. An exception is thrown with details.
-        // This will only check the SQL syntax.
+        // An exception is thrown with details if the filter can't be used
         try
         {
-            OpenDDS::DCPS::FilterEvaluator filterTest(filter.toUtf8().data(), false);
+            TopicMonitor::checkFilter(filter, topicInfo->typeMode() == TypeDiscoveryMode::DynamicType ? topicInfo->dynamicType().in() : nullptr);
         }
         catch (const std::exception& e)
         {
@@ -193,8 +210,9 @@ void TablePage::on_filterButton_clicked()
     }
 
     m_refreshTimer.stop();
-    CommonData::flushSamples(m_topicName);
     m_topicMonitor->setFilter(filter);
+    CommonData::flushSamples(m_topicName);
+    m_topicMonitor->unpause();
     m_refreshTimer.start(REFRESH_TIMEOUT);
 
     // We're getting data now, so show the correct freeze button state

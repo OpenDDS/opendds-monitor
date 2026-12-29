@@ -10,6 +10,7 @@
 #include <dds/DdsDcpsCoreC.h>
 #include <dds/DCPS/Serializer.h>
 
+#include <QMutex>
 #include <QString>
 
 #include <memory>
@@ -28,6 +29,14 @@ public:
      * @param[in] topicName The name of the topic to monitor.
      */
     TopicMonitor(const QString& topicName);
+
+    /**
+     * @brief Check that a filter can be used.
+     * @param[in] filter The SQL filter string.
+     * @param[in] type The type of the topic if it uses dynamic types, or null.
+     * @throws std::exception with the reason if it can't.
+     */
+    static void checkFilter(const QString& filter, DDS::DynamicType_ptr type);
 
     /**
      * @brief Apply a filter to this topic.
@@ -129,6 +138,9 @@ private:
 
     /// Stores the SQL filter if specified by the user.
     QString m_filter;
+
+    /// Protects m_filter, which is set by the GUI and used by the DDS threads.
+    mutable QMutex m_filterMutex;
 
     /// Stores the typecode for this topic.
     CORBA::TypeCode_var m_typeCode;

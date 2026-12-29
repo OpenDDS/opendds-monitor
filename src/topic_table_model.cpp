@@ -273,6 +273,10 @@ QVariant TopicTableModel::data(const QModelIndex &index, int role) const
     {
         return member->getDisplayedValue();
     }
+    else if (role == RAW_VALUE_ROLE && column == VALUE_COLUMN)
+    {
+        return member->getValue();
+    }
     else if (role == Qt::DisplayRole && column == TYPE_COLUMN)
     {
         const CORBA::TCKind typeID = member->getType();
@@ -486,9 +490,7 @@ void TopicTableModel::parseData(const std::shared_ptr<OpenDynamicData> data)
         }
         case CORBA::tk_wchar:
         {
-            wchar_t tmpValue[2] = { 0, 0 };
-            tmpValue[0] = child->getValue<wchar_t>();
-            dataRow->setValue(QString(ACE_Wide_To_Ascii(tmpValue).char_rep()));
+            dataRow->setValue(QChar(static_cast<char16_t>(child->getValue<CORBA::WChar>())));
             break;
         }
         case CORBA::tk_octet:
@@ -704,9 +706,9 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
         break;
     }
     case CORBA::tk_wchar: {
-        CORBA::WChar value[2] = { 0, 0 };
-        if (check_rc(data->get_char16_value(value[0], id), "get_char16_value failed")) {
-            data_row->setValue(QString(ACE_Wide_To_Ascii(value).char_rep()));
+        CORBA::WChar value;
+        if (check_rc(data->get_char16_value(value, id), "get_char16_value failed")) {
+            data_row->setValue(QChar(static_cast<char16_t>(value)));
         }
         break;
     }
@@ -1242,6 +1244,17 @@ bool TopicTableModel::DataRow::setValue(const QVariant& newValue)
             dispValue = m_parent->type_to_qvariant(charVal.toLatin1());
         }
         break;
+    case CORBA::tk_wchar:
+    {
+        const QString strVal = newValue.toString();
+        pass = !strVal.isEmpty();
+        if (pass)
+        {
+            origValue = strVal.at(0);
+            dispValue = origValue;
+        }
+        break;
+    }
     case CORBA::tk_octet:
     {
         const unsigned int uintVal = newValue.toUInt(&pass);
