@@ -128,6 +128,9 @@ public:
      */
     void revertChanges();
 
+    /// The role for the actual value of a member, regardless of how it's displayed
+    static const int RAW_VALUE_ROLE = Qt::UserRole;
+
     /// Table column IDs for this data model
     enum eColumnIds
     {

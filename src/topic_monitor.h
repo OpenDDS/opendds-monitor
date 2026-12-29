@@ -10,6 +10,7 @@
 #include <dds/DdsDcpsCoreC.h>
 #include <dds/DCPS/Serializer.h>
 
+#include <QMutex>
 #include <QString>
 
 #include <memory>
@@ -129,6 +130,9 @@ private:
 
     /// Stores the SQL filter if specified by the user.
     QString m_filter;
+
+    /// Protects m_filter, which is set by the GUI and used by the DDS threads.
+    mutable QMutex m_filterMutex;
 
     /// Stores the typecode for this topic.
     CORBA::TypeCode_var m_typeCode;

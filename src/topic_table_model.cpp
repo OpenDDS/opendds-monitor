@@ -273,6 +273,10 @@ QVariant TopicTableModel::data(const QModelIndex &index, int role) const
     {
         return member->getDisplayedValue();
     }
+    else if (role == RAW_VALUE_ROLE && column == VALUE_COLUMN)
+    {
+        return member->getValue();
+    }
     else if (role == Qt::DisplayRole && column == TYPE_COLUMN)
     {
         const CORBA::TCKind typeID = member->getType();

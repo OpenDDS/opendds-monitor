@@ -8,9 +8,11 @@
 
 #include <dds/DCPS/EncapsulationHeader.h>
 #include <dds/DCPS/Message_Block_Ptr.h>
+#include <dds/DCPS/XTypes/DynamicSample.h>
 #include <dds/DCPS/XTypes/DynamicTypeSupport.h>
 
 #include <QDateTime>
+#include <QMutexLocker>
 
 #include <iostream>
 #include <stdexcept>
@@ -123,6 +125,7 @@ TopicMonitor::~TopicMonitor()
 //------------------------------------------------------------------------------
 void TopicMonitor::setFilter(const QString& filter)
 {
+    QMutexLocker locker(&m_filterMutex);
     m_filter = filter;
 }
 
@@ -130,6 +133,7 @@ void TopicMonitor::setFilter(const QString& filter)
 //------------------------------------------------------------------------------
 QString TopicMonitor::getFilter() const
 {
+    QMutexLocker locker(&m_filterMutex);
     return m_filter;
 }
 
@@ -221,7 +225,8 @@ void TopicMonitor::on_sample_data_received(OpenDDS::DCPS::Recorder*,
     //sample->dump();
 
     // If a filter was specified, make sure the sample passes
-    if (!m_filter.isEmpty())
+    const QString filter = getFilter();
+    if (!filter.isEmpty())
     {
         bool pass = true;
         try
@@ -234,7 +239,7 @@ void TopicMonitor::on_sample_data_received(OpenDDS::DCPS::Recorder*,
                 mbCopy->rd_ptr(mbCopy->rd_ptr() - OpenDDS::DCPS::EncapsulationHeader::serialized_size);
             }
 
-            OpenDDS::DCPS::FilterEvaluator filterTest(m_filter.toUtf8().data(), false);
+            OpenDDS::DCPS::FilterEvaluator filterTest(filter.toUtf8().data(), false);
             DynamicMetaStruct metaInfo(sample);
             const DDS::StringSeq noParams;
             OpenDDS::DCPS::Encoding encoding(rawSample.encoding_kind_, static_cast<OpenDDS::DCPS::Endianness>(rawSample.header_.byte_order_));
@@ -279,9 +284,31 @@ void TopicMonitor::on_data_available(DDS::DataReader_ptr dr)
         return;
     }
 
+    const QString filter = getFilter();
+    OpenDDS::DCPS::RcHandle<OpenDDS::DCPS::FilterEvaluator> evaluator;
+    if (!filter.isEmpty()) {
+        try {
+            evaluator = OpenDDS::DCPS::make_rch<OpenDDS::DCPS::FilterEvaluator>(filter.toUtf8().constData(), false);
+        } catch (const std::exception& e) {
+            std::cerr << "Invalid filter for topic " << m_topicName.toStdString() << ": " << e.what() << std::endl;
+            return;
+        }
+    }
+
     for (unsigned int i = 0; i < messages.length(); ++i) {
         if (infos[i].valid_data) {
-            // TODO: Apply content filtering when it's supported.
+            if (evaluator) {
+                try {
+                    const OpenDDS::XTypes::DynamicSample sample(messages[i].in());
+                    if (!evaluator->eval(sample, DDS::StringSeq())) {
+                        continue;
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "Failed to filter topic " << m_topicName.toStdString() << ": " << e.what() << std::endl;
+                    continue;
+                }
+            }
+
             QDateTime dataTime = QDateTime::fromMSecsSinceEpoch(
                 (static_cast<unsigned long long>(infos[i].source_timestamp.sec) * 1000) +
                 (static_cast<unsigned long long>(infos[i].source_timestamp.nanosec) * 1e-6));
