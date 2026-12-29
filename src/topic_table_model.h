@@ -294,6 +294,9 @@ private:
         void updateDisplayedValue();
 
     private:
+        /// Convert text entered in hex mode to a number. Returns an invalid QVariant if that fails.
+        QVariant parseHex(const QVariant& value) const;
+
         /// The parent model for this data row.
         TopicTableModel* m_parent;
 
@@ -360,6 +363,9 @@ private:
      * @param[in] change Called to add the new rows after the current ones are removed.
      */
     void changeRows(const std::function<void()>& change);
+
+    /// Commit and close the open editor, as its text only makes sense in the current display mode.
+    void finishEditing();
 
     /// Replace the editor for a row. Takes ownership of the delegate, which is discarded if there's no view.
     void setRowDelegate(int row, QAbstractItemDelegate* delegate);

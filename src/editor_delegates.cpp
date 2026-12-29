@@ -4,6 +4,8 @@
 #include <QListView>
 #include <QLineEdit>
 
+#include <limits>
+
 
 //------------------------------------------------------------------------------
 ComboDelegate::ComboDelegate(QObject* parent) : QItemDelegate(parent)
@@ -98,6 +100,7 @@ QWidget*  LineEditDelegate::createEditor(QWidget* parent,
     const QModelIndex&) const
 {
     QLineEdit* editor = new QLineEdit(parent);
+    editor->setMaxLength(std::numeric_limits<int>::max());
     connect(editor, SIGNAL(editingFinished()), editor, SLOT(close()));
     return editor;
 }
