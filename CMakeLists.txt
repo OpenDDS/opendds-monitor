@@ -47,6 +47,7 @@ set(HEADER
   src/participant_table_model.h
   src/publication_monitor.h
   src/recorder_dialog.h
+  src/sample_export.h
   src/subscription_monitor.h
   src/table_page.h
   src/topic_monitor.h
@@ -67,6 +68,7 @@ set(SOURCE
   src/participant_table_model.cpp
   src/publication_monitor.cpp
   src/recorder_dialog.cpp
+  src/sample_export.cpp
   src/subscription_monitor.cpp
   src/table_page.cpp
   src/topic_monitor.cpp

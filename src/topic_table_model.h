@@ -45,6 +45,9 @@ public:
 
     void setSample(DDS::DynamicData_var sample);
 
+    /// Remove the current sample and its rows.
+    void clear();
+
     /**
      * @brief Commit changes to the current sample.
      * @return The commited sample.
@@ -347,6 +350,9 @@ private:
     bool populateSample(std::shared_ptr<OpenDynamicData> sample, DataRow* dataInfo);
 
     void cleanupDataRow();
+
+    /// Replace the editor for a row. Takes ownership of the delegate, which is discarded if there's no view.
+    void setRowDelegate(int row, QAbstractItemDelegate* delegate);
 
     /// The table view using this model
     QTableView* m_tableView;

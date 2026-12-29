@@ -3,6 +3,8 @@
 
 #include "first_define.h"
 #include "ui_table_page.h"
+#include "dds_data.h"
+#include "sample_export.h"
 
 #include <QTableWidgetItem>
 #include <QStringList>
@@ -69,6 +71,11 @@ private slots:
     void on_iniButton_clicked();
 
     /**
+     * @brief Export all samples in the history to one or more files.
+     */
+    void on_batchButton_clicked();
+
+    /**
      * @brief Revert any edit operations to the original sample.
      */
     void on_revertButton_clicked();
@@ -132,6 +139,13 @@ private:
      * @param[in] The name of the data sample (timestamp).
      */
     void setSample(const QString& sampleName);
+
+    /**
+     * @brief Get the contents of samples as they are displayed.
+     */
+    QList<ExportSample> getExportSamples(const QStringList& names,
+                                         const QList<std::shared_ptr<OpenDynamicData>>& samples,
+                                         const QList<DDS::DynamicData_var>& dynamicSamples) const;
 
     /// The number of MS to wait until updating the history widget.
     static const int REFRESH_TIMEOUT = 250;

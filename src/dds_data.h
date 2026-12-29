@@ -388,6 +388,18 @@ public:
     static DDS::DynamicData_var copyDynamicSample(const QString& topicName,
                                                   int index);
     /**
+     * @brief Get all samples for a topic along with their matching names.
+     * @param[in] topicName The name of the topic.
+     * @param[out] names The sample names (timestamps), newest first.
+     * @param[out] samples The samples if the topic uses TypeCode.
+     * @param[out] dynamicSamples The samples if the topic uses DynamicType.
+     */
+    static void copyAllSamples(const QString& topicName,
+                               QStringList& names,
+                               QList<std::shared_ptr<OpenDynamicData>>& samples,
+                               QList<DDS::DynamicData_var>& dynamicSamples);
+
+    /**
      * @brief Get a list of sample names (timestamps) for a given topic.
      * @param[in] topicName The name of the topic.
      * @return A stringlist of sample names.
@@ -438,13 +450,13 @@ private:
      */
     static QMap<QString, std::shared_ptr<TopicInfo>> m_topicInfo;
 
-    /// Mutex for protecting access to m_samples.
+    /// Mutex for protecting access to m_samples and m_sampleTimes.
     static QMutex m_sampleMutex;
 
     /// Mutex for protecting access to m_topicInfo.
     static QMutex m_topicMutex;
 
-    /// Mutex for protecting access to m_dynamicSamples.
+    /// Mutex for protecting access to m_dynamicSamples. Lock before m_sampleMutex if using both.
     static QMutex m_dynamicSamplesMutex;
 
 };

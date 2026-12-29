@@ -19,7 +19,10 @@ TopicTableModel::TopicTableModel(QTableView *parent, const QString& topicName)
     , m_topicName(topicName)
 {
     m_columnHeaders << "Name" << "Type" << "Value";
-    m_tableView->setItemDelegate(new LineEditDelegate(this));
+    if (m_tableView)
+    {
+        m_tableView->setItemDelegate(new LineEditDelegate(this));
+    }
 
     // Create a blank sample, so the user can publish an initial instance
     std::shared_ptr<TopicInfo> topicInfo = CommonData::getTopicInfo(m_topicName);
@@ -47,6 +50,27 @@ TopicTableModel::TopicTableModel(QTableView *parent, const QString& topicName)
 TopicTableModel::~TopicTableModel()
 {
     cleanupDataRow();
+}
+
+void TopicTableModel::setRowDelegate(int row, QAbstractItemDelegate* delegate)
+{
+    if (!m_tableView)
+    {
+        delete delegate;
+        return;
+    }
+
+    delete m_tableView->itemDelegateForRow(row);
+    m_tableView->setItemDelegateForRow(row, delegate);
+}
+
+void TopicTableModel::clear()
+{
+    emit layoutAboutToBeChanged();
+    cleanupDataRow();
+    m_sample = nullptr;
+    m_dynamicSample = DDS::DynamicData_var();
+    emit layoutChanged();
 }
 
 void TopicTableModel::cleanupDataRow()
@@ -406,11 +430,7 @@ void TopicTableModel::parseData(const std::shared_ptr<OpenDynamicData> data)
 
         // Update the current editor delegate
         const int thisRow = static_cast<int>(m_data.size());
-        if (m_tableView->itemDelegateForRow(thisRow))
-        {
-            delete m_tableView->itemDelegateForRow(thisRow);
-        }
-        m_tableView->setItemDelegateForRow(thisRow, new LineEditDelegate(this));
+        setRowDelegate(thisRow, new LineEditDelegate(this));
 
         // Store the value into a QVariant
         // The tmpValue may seem redundant, but it's very helpful for debug
@@ -507,12 +527,6 @@ void TopicTableModel::parseData(const std::shared_ptr<OpenDynamicData> data)
                 break;
             }
 
-            // Remove the old delegate
-            if (m_tableView->itemDelegateForRow(thisRow))
-            {
-                delete m_tableView->itemDelegateForRow(thisRow);
-            }
-
             // Install the new delegate
             ComboDelegate *enumDelegate = new ComboDelegate(this);
             for (CORBA::ULong enumIndex = 0; enumIndex < enumMemberCount; ++enumIndex)
@@ -524,7 +538,7 @@ void TopicTableModel::parseData(const std::shared_ptr<OpenDynamicData> data)
                 }
             }
 
-            m_tableView->setItemDelegateForRow(thisRow, enumDelegate);
+            setRowDelegate(thisRow, enumDelegate);
             dataRow->setValue(enumTypeCode->member_name(enumValue));
             break;
         }
@@ -825,11 +839,7 @@ void TopicTableModel::parseCollection(const DDS::DynamicData_var& data, const st
 
         // Update the current editor delegate
         const int thisRow = static_cast<int>(m_data.size());
-        if (m_tableView->itemDelegateForRow(thisRow))
-        {
-            delete m_tableView->itemDelegateForRow(thisRow);
-        }
-        m_tableView->setItemDelegateForRow(thisRow, new LineEditDelegate(this));
+        setRowDelegate(thisRow, new LineEditDelegate(this));
 
         setDataRow(data_row, data, id);
         m_data.push_back(data_row);
@@ -904,11 +914,7 @@ void TopicTableModel::parseAggregated(const DDS::DynamicData_var& data, const st
 
         // Update the current editor delegate
         const int thisRow = static_cast<int>(m_data.size());
-        if (m_tableView->itemDelegateForRow(thisRow))
-        {
-            delete m_tableView->itemDelegateForRow(thisRow);
-        }
-        m_tableView->setItemDelegateForRow(thisRow, new LineEditDelegate(this));
+        setRowDelegate(thisRow, new LineEditDelegate(this));
 
         data_row->setPresent(is_present);
         if (is_present) {
