@@ -10,6 +10,7 @@
 #include "graph_page.h"
 #include "qos_dictionary.h"
 
+#include <QApplication>
 #include <QMessageBox>
 
 #include <iostream>
@@ -73,6 +74,8 @@ void TablePage::on_clearSamplesButton_clicked()
     else
     {
         CommonData::flushSamples(m_topicName);
+        m_tableModel->clear();
+        revertButton->setEnabled(false);
     }
 
     refreshPage();
@@ -288,8 +291,11 @@ void TablePage::on_iniButton_clicked()
 void TablePage::on_batchButton_clicked()
 {
     // New samples can arrive while the dialogs are open, so get the current ones first
-    const QList<ExportSample> samples = getExportSamples();
-    if (samples.isEmpty())
+    QStringList names;
+    QList<std::shared_ptr<OpenDynamicData>> samples;
+    QList<DDS::DynamicData_var> dynamicSamples;
+    CommonData::copyAllSamples(m_topicName, names, samples, dynamicSamples);
+    if (names.isEmpty())
     {
         QMessageBox::information(this, "Export Samples", "There are no samples to export.");
         return;
@@ -304,7 +310,7 @@ void TablePage::on_batchButton_clicked()
     const QString choice = QInputDialog::getItem(
         this,
         "Export Samples",
-        QString("Export %1 sample(s) as:").arg(samples.size()),
+        QString("Export %1 sample(s) as:").arg(names.size()),
         formats,
         0,
         false,
@@ -338,26 +344,30 @@ void TablePage::on_batchButton_clicked()
         return;
     }
 
+    // Large samples can take a while to convert
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QList<ExportSample> exportSamples = getExportSamples(names, samples, dynamicSamples);
     QString error;
     switch (format)
     {
     case 0:
-        ok = exportSamplesToCsv(path, samples, error);
+        ok = exportSamplesToCsv(path, exportSamples, error);
         break;
     case 1:
-        ok = exportSamplesToText(path, samples, error);
+        ok = exportSamplesToText(path, exportSamples, error);
         break;
     default:
-        ok = exportSamplesToFolder(path, m_topicName, samples, error);
+        ok = exportSamplesToFolder(path, m_topicName, exportSamples, error);
         break;
     }
+    QApplication::restoreOverrideCursor();
 
     if (ok)
     {
         QMessageBox::information(
             this,
             "Export Samples",
-            QString("Exported %1 sample(s) to \"%2\".").arg(QString::number(samples.size()), path));
+            QString("Exported %1 sample(s) to \"%2\".").arg(QString::number(exportSamples.size()), path));
     }
     else
     {
@@ -756,16 +766,13 @@ void TablePage::setSample(const QString& sampleName)
 
 
 //------------------------------------------------------------------------------
-QList<ExportSample> TablePage::getExportSamples() const
+QList<ExportSample> TablePage::getExportSamples(
+    const QStringList& names,
+    const QList<std::shared_ptr<OpenDynamicData>>& samples,
+    const QList<DDS::DynamicData_var>& dynamicSamples) const
 {
-    QStringList names;
-    QList<std::shared_ptr<OpenDynamicData>> samples;
-    QList<DDS::DynamicData_var> dynamicSamples;
-    CommonData::copyAllSamples(m_topicName, names, samples, dynamicSamples);
-
     // Use a separate model so the displayed sample and any edits aren't disturbed
-    QTableView view;
-    TopicTableModel model(&view, m_topicName);
+    TopicTableModel model(nullptr, m_topicName);
     model.updateDisplayHex(hexButton->isChecked());
     model.updateDisplayAscii(asciiButton->isChecked());
 

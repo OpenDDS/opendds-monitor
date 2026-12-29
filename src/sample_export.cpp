@@ -18,6 +18,7 @@ bool writeFile(const QString& path, const std::function<void(QTextStream&)>& wri
 {
     // The target is only replaced if everything could be written
     QSaveFile file(path);
+    QString reason;
     if (file.open(QIODevice::WriteOnly | QIODevice::Text))
     {
         QTextStream out(&file);
@@ -26,13 +27,18 @@ bool writeFile(const QString& path, const std::function<void(QTextStream&)>& wri
 #endif
         write(out);
         out.flush();
-        if (file.commit())
+        // A short write, such as with a full disk, might only be reported by the stream
+        if (out.status() != QTextStream::Ok && file.error() == QFileDevice::NoError)
+        {
+            reason = "The disk may be full";
+        }
+        else if (out.status() == QTextStream::Ok && file.commit())
         {
             return true;
         }
     }
 
-    error = QString("Could not write \"%1\": %2").arg(path, file.errorString());
+    error = QString("Could not write \"%1\": %2").arg(path, reason.isEmpty() ? file.errorString() : reason);
     return false;
 }
 
@@ -77,7 +83,9 @@ void writeText(QTextStream& out, const ExportSample& sample)
     out << "Sample: " << sample.name << "\n";
     for (const auto& member : sample.members)
     {
-        out << member.first << ": " << escapeControl(member.second) << "\n";
+        QString value = escapeControl(member.second);
+        value.replace("\n", "\\n").replace("\r", "\\r");
+        out << member.first << ": " << value << "\n";
     }
 }
 
