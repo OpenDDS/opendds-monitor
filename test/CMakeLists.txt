@@ -20,4 +20,6 @@ target_link_libraries(managed_testapp OpenDDW test_common)
 
 add_executable(unmanaged_testapp unmanaged.cpp)
 OPENDDS_TARGET_SOURCES(unmanaged_testapp test.idl OPENDDS_IDL_OPTIONS "-Gxtypes-complete" SUPPRESS_ANYS OFF)
+# Optional members require the C++11 language mapping
+OPENDDS_TARGET_SOURCES(unmanaged_testapp optional.idl OPENDDS_IDL_OPTIONS "-Gxtypes-complete;-Lc++11")
 target_link_libraries(unmanaged_testapp OpenDDS::Dcps test_common)

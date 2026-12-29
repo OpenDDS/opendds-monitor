@@ -180,6 +180,11 @@ Qt::ItemFlags TopicTableModel::flags(const QModelIndex &index) const
     // Is this data editable?
     if (index.column() == VALUE_COLUMN)
     {
+        const size_t row = static_cast<size_t>(index.row());
+        if (row < m_data.size() && !m_data.at(row)->getPresent())
+        {
+            return Qt::ItemIsEnabled;
+        }
         return Qt::ItemIsEnabled | Qt::ItemIsEditable;
     }
 
@@ -207,6 +212,19 @@ QVariant TopicTableModel::data(const QModelIndex &index, int role) const
     }
 
     const DataRow* const member = m_data.at(row);
+
+    if (column == VALUE_COLUMN && !member->getPresent())
+    {
+        if (role == Qt::DisplayRole)
+        {
+            return "(not present)";
+        }
+        else if (role == Qt::ForegroundRole)
+        {
+            return QColor(Qt::gray);
+        }
+        return QVariant();
+    }
 
     if (column == VALUE_COLUMN && member->getEdited() == true)
     {
@@ -250,6 +268,10 @@ QVariant TopicTableModel::data(const QModelIndex &index, int role) const
         case CORBA::tk_octet: return "uint8";
         case CORBA::tk_enum: return "enum";
         case CORBA::tk_string: return "string";
+        case CORBA::tk_sequence: return "sequence";
+        case CORBA::tk_array: return "array";
+        case CORBA::tk_struct: return "struct";
+        case CORBA::tk_union: return "union";
         default:
             std::cerr << "unknown typeID: " << typeID << std::endl;
             return "?";
@@ -589,6 +611,15 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
                                  const DDS::DynamicData_var& data,
                                  DDS::MemberId id)
 {
+    // Optional members can be absent from the sample, which isn't an error.
+    const auto check_rc = [&](DDS::ReturnCode_t rc, const char* what) {
+        if (rc == DDS::RETCODE_NO_DATA && data_row->getIsOptional()) {
+            data_row->setPresent(false);
+            return false;
+        }
+        return TopicTableModel::check_rc(rc, what);
+    };
+
     switch (data_row->getType()) {
     case CORBA::tk_long: {
         CORBA::Long value;
@@ -600,7 +631,7 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
     case CORBA::tk_short: {
         CORBA::Short value;
         DDS::ReturnCode_t ret = data->get_int16_value(value, id);
-        if (ret != DDS::RETCODE_OK) {
+        if (ret != DDS::RETCODE_OK && ret != DDS::RETCODE_NO_DATA) {
           ACE_INT8 tmp;
           ret = data->get_int8_value(tmp, id);
           value = static_cast<CORBA::Short>(tmp);
@@ -613,7 +644,7 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
     case CORBA::tk_ushort: {
         CORBA::UShort value;
         DDS::ReturnCode_t ret = data->get_uint16_value(value, id);
-        if (ret != DDS::RETCODE_OK) {
+        if (ret != DDS::RETCODE_OK && ret != DDS::RETCODE_NO_DATA) {
           ACE_UINT8 tmp;
           ret = data->get_uint8_value(tmp, id);
           value = static_cast<CORBA::UShort>(tmp);
@@ -809,9 +840,19 @@ void TopicTableModel::parseCollection(const DDS::DynamicData_var& data, const st
 void TopicTableModel::parseAggregated(const DDS::DynamicData_var& data, const std::string& namePrefix)
 {
     DDS::DynamicType_var type = data->type();
-    const unsigned int count = data->get_item_count();
+    // For structs use the count from the type to include absent optional members
+    const bool is_struct = type->get_kind() == OpenDDS::XTypes::TK_STRUCTURE;
+    const unsigned int count = is_struct ? type->get_member_count() : data->get_item_count();
     for (unsigned int i = 0; i < count; ++i) {
-        DDS::MemberId id = data->get_member_id_at_index(i);
+        DDS::MemberId id = OpenDDS::XTypes::MEMBER_ID_INVALID;
+        if (is_struct) {
+            DDS::DynamicTypeMember_var member;
+            if (type->get_member_by_index(member, i) == DDS::RETCODE_OK) {
+                id = member->get_id();
+            }
+        } else {
+            id = data->get_member_id_at_index(i);
+        }
         if (id == OpenDDS::XTypes::MEMBER_ID_INVALID) {
             std::cerr << "Failed to get MemberId at index " << i << std::endl;
             continue;
@@ -833,6 +874,7 @@ void TopicTableModel::parseAggregated(const DDS::DynamicData_var& data, const st
         const std::string scoped_member_name = namePrefix.empty() ? md->name() : namePrefix + "." + md->name();
         const DDS::DynamicType_var base_type = OpenDDS::XTypes::get_base_type(md->type());
         const OpenDDS::XTypes::TypeKind member_tk = base_type->get_kind();
+        bool is_present = true;
         switch (member_tk) {
         case OpenDDS::XTypes::TK_SEQUENCE:
         case OpenDDS::XTypes::TK_ARRAY:
@@ -840,6 +882,10 @@ void TopicTableModel::parseAggregated(const DDS::DynamicData_var& data, const st
         case OpenDDS::XTypes::TK_UNION: {
             DDS::DynamicData_var nested_data;
             ret = data->get_complex_value(nested_data, id);
+            if (ret == DDS::RETCODE_NO_DATA && md->is_optional()) {
+                is_present = false;
+                break;
+            }
             if (ret != DDS::RETCODE_OK) {
                 std::cerr << "get_complex_value for member Id " << id << " failed" << std::endl;
             } else {
@@ -864,7 +910,10 @@ void TopicTableModel::parseAggregated(const DDS::DynamicData_var& data, const st
         }
         m_tableView->setItemDelegateForRow(thisRow, new LineEditDelegate(this));
 
-        setDataRow(data_row, data, id);
+        data_row->setPresent(is_present);
+        if (is_present) {
+            setDataRow(data_row, data, id);
+        }
         m_data.push_back(data_row);
     }
 }
@@ -1067,6 +1116,7 @@ TopicTableModel::DataRow::DataRow(TopicTableModel* parent, QString name,
     , m_isKey(isKey)
     , m_isOptional(isOptional)
     , m_edited(false)
+    , m_present(true)
 {}
 
 

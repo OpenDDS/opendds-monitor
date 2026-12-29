@@ -2,6 +2,7 @@
 #include "json_conversion.h"
 
 #include "testTypeSupportImpl.h"
+#include "optionalTypeSupportImpl.h"
 
 #include <dds/DCPS/NetworkResource.h>
 #include <dds/DCPS/ValueDispatcher.h>
@@ -15,6 +16,7 @@
 
 const char basic_topic_name[] = "Unmanaged-Basic";
 const char complex_topic_name[] = "Unmanaged-Complex";
+const char optional_topic_name[] = "Unmanaged-Optional";
 
 int main(int argc, char* argv[])
 {
@@ -84,6 +86,27 @@ int main(int argc, char* argv[])
       exit(1);
     }
 
+    test::OptionalMessageTypeSupportImpl::_var_type optional_tsi = new test::OptionalMessageTypeSupportImpl();
+
+    if (DDS::RETCODE_OK != optional_tsi->register_type(participant, "")) {
+      std::cerr << "register_type failed." << std::endl;
+      exit(1);
+    }
+
+    CORBA::String_var optional_type_name = optional_tsi->get_type_name();
+
+    DDS::Topic_var optional_topic =
+      participant->create_topic(optional_topic_name,
+                                optional_type_name,
+                                complex_topic_qos,
+                                DDS::TopicListener::_nil(),
+                                ::OpenDDS::DCPS::DEFAULT_STATUS_MASK);
+
+    if (!optional_topic) {
+      std::cerr << "create_topic failed for '" << optional_topic_name << "'" << std::endl;
+      exit(1);
+    }
+
     DDS::PublisherQos pub_qos;
     participant->get_default_publisher_qos(pub_qos);
 
@@ -136,6 +159,25 @@ int main(int argc, char* argv[])
       exit(1);
     }
 
+    DDS::DataWriter_var optional_dw =
+      pub->create_datawriter(optional_topic,
+                             datawriter_qos,
+                             DDS::DataWriterListener::_nil(),
+                             ::OpenDDS::DCPS::DEFAULT_STATUS_MASK);
+
+    if (!optional_dw) {
+      std::cerr << "create_datawriter failed for '" << optional_topic_name << "'" << std::endl;
+      exit(1);
+    }
+
+    test::OptionalMessageDataWriter_var optional_message_dw =
+      test::OptionalMessageDataWriter::_narrow(optional_dw);
+
+    if (!optional_message_dw) {
+      std::cerr << "test::OptionalMessageDataWriter::_narrow() failed." << std::endl;
+      exit(1);
+    }
+
     bool run = true;
 
     const std::string ex = std::string(argv[0]);
@@ -177,6 +219,21 @@ int main(int argc, char* argv[])
         basic_message_dw->write(basic_message, DDS::HANDLE_NIL);
 
         complex_message_dw->write(complex_message, DDS::HANDLE_NIL);
+
+        // Alternate between all and none of the optional members being present
+        test::OptionalMessage optional_message;
+        optional_message.origin(id);
+        optional_message.count(count);
+        optional_message.last(static_cast<int32_t>(count));
+        optional_message.e().reset(); // Default constructor sets optional enums
+        if (count % 2 == 0) {
+          optional_message.latitude(38.6);
+          optional_message.name(std::string("present"));
+          optional_message.e(test::OptionalEnum::second);
+          optional_message.nested(test::OptionalNested(1, 2));
+        }
+
+        optional_message_dw->write(optional_message, DDS::HANDLE_NIL);
 
         ++count;
       }
