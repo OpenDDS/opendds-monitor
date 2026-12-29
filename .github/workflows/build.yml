@@ -132,6 +132,17 @@ jobs:
           echo { "name": "opendds-monitor-ci", "version-string": "github-actions", "builtin-baseline": "75672db6bd812b060482b0f00b5a16b18a0c0f07", "dependencies": [ "openssl", "xerces-c" ] } > vcpkg.json
           echo VCPKG_DEFAULT_TRIPLET=x64-windows>> %GITHUB_ENV%
           echo VCPKG_INSTALLED_DIR=${{ github.workspace }}\vcpkg\installed>> %GITHUB_ENV%
+      - name: 'Download xerces from a mirror (Windows)'
+        # archive.apache.org, which vcpkg uses, is often unavailable. If this fails or the hash is different, vcpkg still tries it.
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |-
+          curl -fL --retry 3 --max-time 120 -o xerces.tar.gz https://dlcdn.apache.org/xerces/c/3/sources/xerces-c-3.3.0.tar.gz
+          # vcpkg's asset cache uses the hash as the file name
+          mkdir -p vcpkg-assets
+          mv xerces.tar.gz vcpkg-assets/$(sha512sum xerces.tar.gz | cut -d' ' -f1)
+          echo "X_VCPKG_ASSET_SOURCES=x-azurl,file://$(cygpath -m "$GITHUB_WORKSPACE")/vcpkg-assets/,,read" >> $GITHUB_ENV
       - name: 'Install openssl and xerces (Windows)'
         if: runner.os == 'Windows'
         uses: lukka/run-vcpkg@v11
