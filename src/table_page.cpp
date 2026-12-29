@@ -127,6 +127,10 @@ void TablePage::on_filterButton_clicked()
             continue;
         }
         const QVariant value = valueIndex.data(TopicTableModel::RAW_VALUE_ROLE);
+        if (!value.isValid() || (typeString == "wchar" && value.toString().isEmpty()))
+        {
+            continue; // Such as an optional member that isn't present
+        }
 
         // Append this topic member to the initial string
         if (!initialText.isEmpty())
@@ -137,9 +141,14 @@ void TablePage::on_filterButton_clicked()
         initialText += nameString;
 
         // Add quotes around the value depending on type
-        if (typeString == "enum" || typeString == "string" || typeString == "char" || typeString == "wchar")
+        if (typeString == "enum" || typeString == "string" || typeString == "char")
         {
             initialText += " = '" + value.toString() + "'";
+        }
+        else if (typeString == "wchar")
+        {
+            // Filters compare wide characters as numbers
+            initialText += " = " + QString::number(value.toString().at(0).unicode());
         }
         else if (typeString == "boolean")
         {
@@ -183,11 +192,10 @@ void TablePage::on_filterButton_clicked()
 
     if (!filter.isEmpty())
     {
-        // Let OpenDDS validate the filter. An exception is thrown with details.
-        // This will only check the SQL syntax.
+        // An exception is thrown with details if the filter can't be used
         try
         {
-            OpenDDS::DCPS::FilterEvaluator filterTest(filter.toUtf8().data(), false);
+            TopicMonitor::checkFilter(filter, topicInfo->typeMode() == TypeDiscoveryMode::DynamicType ? topicInfo->dynamicType().in() : nullptr);
         }
         catch (const std::exception& e)
         {
@@ -202,8 +210,8 @@ void TablePage::on_filterButton_clicked()
     }
 
     m_refreshTimer.stop();
-    CommonData::flushSamples(m_topicName);
     m_topicMonitor->setFilter(filter);
+    CommonData::flushSamples(m_topicName);
     m_topicMonitor->unpause();
     m_refreshTimer.start(REFRESH_TIMEOUT);
 

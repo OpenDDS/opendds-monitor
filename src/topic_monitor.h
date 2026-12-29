@@ -31,6 +31,14 @@ public:
     TopicMonitor(const QString& topicName);
 
     /**
+     * @brief Check that a filter can be used.
+     * @param[in] filter The SQL filter string.
+     * @param[in] type The type of the topic if it uses dynamic types, or null.
+     * @throws std::exception with the reason if it can't.
+     */
+    static void checkFilter(const QString& filter, DDS::DynamicType_ptr type);
+
+    /**
      * @brief Apply a filter to this topic.
      * @param[in] filter The SQL filter string for this topic.
      */
