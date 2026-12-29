@@ -556,6 +556,7 @@ void CommonData::flushStaticSamples(const QString& topicName)
 void CommonData::flushDynamicSamples(const QString& topicName)
 {
     QMutexLocker locker(&m_dynamicSamplesMutex);
+    QMutexLocker timesLocker(&m_sampleMutex);
     DynamicSampleMap::iterator it = m_dynamicSamples.find(topicName);
     if (it != m_dynamicSamples.end())
     {
@@ -596,6 +597,7 @@ void CommonData::storeDynamicSample(const QString& topicName,
                                     const DDS::DynamicData_var sample)
 {
     QMutexLocker locker(&m_dynamicSamplesMutex);
+    QMutexLocker timesLocker(&m_sampleMutex);
 
     QList<DDS::DynamicData_var>& sampleList = m_dynamicSamples[topicName];
     QStringList& timesList = m_sampleTimes[topicName];
@@ -636,6 +638,19 @@ DDS::DynamicData_var CommonData::copyDynamicSample(const QString& topicName,
         return m_dynamicSamples.value(topicName).at(index);
     }
     return DDS::DynamicData_var();
+}
+
+//------------------------------------------------------------------------------
+void CommonData::copyAllSamples(const QString& topicName,
+                                QStringList& names,
+                                QList<std::shared_ptr<OpenDynamicData>>& samples,
+                                QList<DDS::DynamicData_var>& dynamicSamples)
+{
+    QMutexLocker locker(&m_dynamicSamplesMutex);
+    QMutexLocker timesLocker(&m_sampleMutex);
+    names = m_sampleTimes.value(topicName);
+    samples = m_samples.value(topicName);
+    dynamicSamples = m_dynamicSamples.value(topicName);
 }
 
 //------------------------------------------------------------------------------

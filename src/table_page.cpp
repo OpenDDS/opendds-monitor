@@ -72,10 +72,7 @@ void TablePage::on_clearSamplesButton_clicked()
     }
     else
     {
-        QMessageBox msgBox;
-        msgBox.setIcon(QMessageBox::Warning);
-        msgBox.setText("TablePage::on_clearSamplesButton_clicked: Not supported for dynamic type");
-        msgBox.exec();
+        CommonData::flushSamples(m_topicName);
     }
 
     refreshPage();
@@ -284,6 +281,88 @@ void TablePage::on_iniButton_clicked()
     }
 
     iniFile.close();
+}
+
+
+//------------------------------------------------------------------------------
+void TablePage::on_batchButton_clicked()
+{
+    // New samples can arrive while the dialogs are open, so get the current ones first
+    const QList<ExportSample> samples = getExportSamples();
+    if (samples.isEmpty())
+    {
+        QMessageBox::information(this, "Export Samples", "There are no samples to export.");
+        return;
+    }
+
+    const QStringList formats = {
+        "CSV file",
+        "Text file",
+        "Folder with a text file for each sample"
+    };
+    bool ok = false;
+    const QString choice = QInputDialog::getItem(
+        this,
+        "Export Samples",
+        QString("Export %1 sample(s) as:").arg(samples.size()),
+        formats,
+        0,
+        false,
+        &ok);
+    if (!ok)
+    {
+        return;
+    }
+    const int format = static_cast<int>(formats.indexOf(choice));
+
+    QString path;
+    if (format == 2)
+    {
+        path = QFileDialog::getExistingDirectory(this, "Export Samples");
+    }
+    else
+    {
+        const QString suffix = format == 0 ? "csv" : "txt";
+        QFileDialog dialog(this, "Export Samples", "", "*." + suffix);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(suffix);
+        dialog.selectFile(toFileName(m_topicName) + "." + suffix);
+        if (dialog.exec() == QDialog::Accepted)
+        {
+            path = dialog.selectedFiles().value(0);
+        }
+    }
+
+    if (path.isEmpty())
+    {
+        return;
+    }
+
+    QString error;
+    switch (format)
+    {
+    case 0:
+        ok = exportSamplesToCsv(path, samples, error);
+        break;
+    case 1:
+        ok = exportSamplesToText(path, samples, error);
+        break;
+    default:
+        ok = exportSamplesToFolder(path, m_topicName, samples, error);
+        break;
+    }
+
+    if (ok)
+    {
+        QMessageBox::information(
+            this,
+            "Export Samples",
+            QString("Exported %1 sample(s) to \"%2\".").arg(QString::number(samples.size()), path));
+    }
+    else
+    {
+        QMessageBox::warning(this, "Export Samples", error);
+    }
 }
 
 
@@ -673,6 +752,50 @@ void TablePage::setSample(const QString& sampleName)
     }
 
     revertButton->setEnabled(false);
+}
+
+
+//------------------------------------------------------------------------------
+QList<ExportSample> TablePage::getExportSamples() const
+{
+    QStringList names;
+    QList<std::shared_ptr<OpenDynamicData>> samples;
+    QList<DDS::DynamicData_var> dynamicSamples;
+    CommonData::copyAllSamples(m_topicName, names, samples, dynamicSamples);
+
+    // Use a separate model so the displayed sample and any edits aren't disturbed
+    QTableView view;
+    TopicTableModel model(&view, m_topicName);
+    model.updateDisplayHex(hexButton->isChecked());
+    model.updateDisplayAscii(asciiButton->isChecked());
+
+    QList<ExportSample> result;
+    for (int i = 0; i < names.size(); ++i)
+    {
+        if (i < samples.size() && samples.at(i))
+        {
+            model.setSample(samples.at(i));
+        }
+        else if (i < dynamicSamples.size() && dynamicSamples.at(i))
+        {
+            model.setSample(dynamicSamples.at(i));
+        }
+        else
+        {
+            continue;
+        }
+
+        ExportSample sample;
+        sample.name = names.at(i);
+        for (int row = 0; row < model.rowCount(); ++row)
+        {
+            sample.members << qMakePair(
+                model.data(model.index(row, TopicTableModel::NAME_COLUMN)).toString(),
+                model.data(model.index(row, TopicTableModel::VALUE_COLUMN)).toString());
+        }
+        result << sample;
+    }
+    return result;
 }
 
 
