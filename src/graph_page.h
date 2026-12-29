@@ -272,6 +272,9 @@ private:
 
         /// Flag set to true when this data is used as the x-axis.
         bool isAxisData;
+
+        /// Flag set to true once the history has been filled with a valid value.
+        bool hasValue = false;
     };
 
 

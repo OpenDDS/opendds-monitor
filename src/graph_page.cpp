@@ -1,6 +1,8 @@
 #include "graph_page.h"
 #include "dds_data.h"
 
+#include <algorithm>
+
 
 //------------------------------------------------------------------------------
 GraphPage::GraphPage(QWidget* parent) :
@@ -179,8 +181,10 @@ void GraphPage::addVariable(const QString& topicName,
     newCurve->curve->setRenderHint(QwtPlotItem::RenderAntialiased);
 
     // Fill the data array with the initial value
-    currentValue = CommonData::readValue(
-        newCurve->topicName, newCurve->variableName).toDouble();
+    const QVariant initialValue = CommonData::readValue(
+        newCurve->topicName, newCurve->variableName);
+    newCurve->hasValue = initialValue.isValid();
+    currentValue = initialValue.toDouble();
 
     for (int i = 0; i < MAX_HISTORY; i++)
     {
@@ -359,6 +363,13 @@ void GraphPage::updateGraph()
         if (!latestValue.isValid())
         {
             continue;
+        }
+
+        // Fill the history if there wasn't a value when the plot was started
+        if (!plot->hasValue)
+        {
+            std::fill_n(plot->yData, MAX_HISTORY, latestValue.toDouble());
+            plot->hasValue = true;
         }
 
         // Shift the data back one position
@@ -583,8 +594,10 @@ void GraphPage::on_refreshButton_clicked()
         memset(plot->yViewData, 0, sizeof(plot->yViewData));
 
         // Fill the data array with the current value
-        currentValue = CommonData::readValue(
-            plot->topicName, plot->variableName).toDouble();
+        const QVariant initialValue = CommonData::readValue(
+            plot->topicName, plot->variableName);
+        plot->hasValue = initialValue.isValid();
+        currentValue = initialValue.toDouble();
 
         for (int j = 0; j < MAX_HISTORY; j++)
         {
