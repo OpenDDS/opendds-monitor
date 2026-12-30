@@ -365,8 +365,8 @@ bool TopicTableModel::setData(const QModelIndex &index,
         return false;
     }
 
-    // If the user entered the same value, don't do anything
-    if (data->getValue() == value)
+    // If the user left the displayed value as it was, don't do anything
+    if (data->getDisplayedValue().toString() == value.toString())
     {
         return false;
     }
@@ -402,6 +402,17 @@ void TopicTableModel::revertChanges()
     }
 }
 
+void TopicTableModel::finishEditing()
+{
+    QWidget* const editor = m_tableView ? m_tableView->indexWidget(m_tableView->currentIndex()) : nullptr;
+    if (editor)
+    {
+        QMetaObject::invokeMethod(m_tableView, "commitData", Q_ARG(QWidget*, editor));
+        QMetaObject::invokeMethod(m_tableView, "closeEditor", Q_ARG(QWidget*, editor),
+                                  Q_ARG(QAbstractItemDelegate::EndEditHint, QAbstractItemDelegate::NoHint));
+    }
+}
+
 void TopicTableModel::updateDisplayHex(bool display_as_hex)
 {
     if (m_dispHex == display_as_hex)
@@ -409,6 +420,7 @@ void TopicTableModel::updateDisplayHex(bool display_as_hex)
         return;
     }
 
+    finishEditing();
     emit layoutAboutToBeChanged();
     m_dispHex = display_as_hex;
 
@@ -426,6 +438,7 @@ void TopicTableModel::updateDisplayAscii(bool display_as_ascii)
         return;
     }
 
+    finishEditing();
     emit layoutAboutToBeChanged();
     m_dispAscii = display_as_ascii;
 
@@ -513,8 +526,7 @@ void TopicTableModel::parseData(const std::shared_ptr<OpenDynamicData> data)
         }
         case CORBA::tk_char:
         {
-            const char tmpValue = child->getValue<char>();
-            dataRow->setValue(tmpValue);
+            dataRow->setValue(QChar::fromLatin1(child->getValue<char>()));
             break;
         }
         case CORBA::tk_wchar:
@@ -730,7 +742,7 @@ void TopicTableModel::setDataRow(DataRow* const data_row,
     case CORBA::tk_char: {
         char tmp;
         if (check_rc(data->get_char8_value(tmp, id), "get_char8_value failed")) {
-            data_row->setValue(tmp);
+            data_row->setValue(QChar::fromLatin1(tmp));
         }
         break;
     }
@@ -1163,8 +1175,64 @@ TopicTableModel::DataRow::~DataRow()
 
 
 //------------------------------------------------------------------------------
-bool TopicTableModel::DataRow::setValue(const QVariant& newValue)
+QVariant TopicTableModel::DataRow::parseHex(const QVariant& value) const
 {
+    int bits = 0;
+    switch (m_type)
+    {
+    case CORBA::tk_octet:
+        bits = m_parent->m_dispAscii ? 0 : 8;
+        break;
+    case CORBA::tk_short:
+    case CORBA::tk_ushort:
+        bits = 16;
+        break;
+    case CORBA::tk_long:
+    case CORBA::tk_ulong:
+        bits = 32;
+        break;
+    case CORBA::tk_longlong:
+    case CORBA::tk_ulonglong:
+        bits = 64;
+        break;
+    default:
+        break;
+    }
+
+    if (!m_parent->m_dispHex || !bits || value.userType() != QMetaType::QString)
+    {
+        return value;
+    }
+
+    bool pass = false;
+    const qulonglong bitPattern = value.toString().toULongLong(&pass, 16);
+    if (!pass || (bits < 64 && bitPattern >> bits))
+    {
+        return QVariant();
+    }
+
+    // Negative numbers are displayed in two's complement
+    switch (m_type)
+    {
+    case CORBA::tk_short:
+        return static_cast<int>(static_cast<qint16>(bitPattern));
+    case CORBA::tk_long:
+        return static_cast<qint32>(bitPattern);
+    case CORBA::tk_longlong:
+        return static_cast<qlonglong>(bitPattern);
+    default:
+        return bitPattern;
+    }
+}
+
+bool TopicTableModel::DataRow::setValue(const QVariant& enteredValue)
+{
+    const QVariant newValue = parseHex(enteredValue);
+    if (!newValue.isValid())
+    {
+        return false;
+    }
+
     QVariant origValue = newValue, dispValue;
     bool pass = false;
 
@@ -1280,13 +1348,15 @@ bool TopicTableModel::DataRow::setValue(const QVariant& newValue)
         }
         else if (m_parent->m_dispAscii)
         {
-            pass = !strVal.isEmpty();
+            pass = !strVal.isEmpty() && strVal.at(0).unicode() <= 0xFF;
             charVal = pass ? strVal.at(0) : QChar();
         }
         else
         {
             // The user is editing the number that's displayed
-            charVal = QChar(static_cast<uchar>(strVal.toUShort(&pass, m_parent->m_dispHex ? 16 : 10)));
+            const int number = strVal.toInt(&pass, m_parent->m_dispHex ? 16 : 10);
+            pass = pass && number >= -128 && number <= 255;
+            charVal = QChar(static_cast<uchar>(number));
         }
 
         if (pass)
